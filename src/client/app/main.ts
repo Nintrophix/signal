@@ -1,7 +1,7 @@
 import '../shared/tokens.css';
 import './styles.css';
 import { applyStoredTheme, toggleTheme } from '../shared/theme.js';
-import { api, setCsrf, type Me, type Meta, type Signal, type Status } from './api.js';
+import { api, type Meta, type Signal, type Status } from './api.js';
 import { SignalChart } from './chart.js';
 import { addDays, el, fmtDateTime, fmtDay, tfLabel, todayIst } from './format.js';
 import { SignalPanel } from './panel.js';
@@ -12,7 +12,6 @@ applyStoredTheme();
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
 interface State {
-  me: Me | null;
   meta: Meta | null;
   status: Status | null;
   from: string;
@@ -22,12 +21,12 @@ interface State {
   pattern: string;
   direction: string;
   signals: Signal[];
-  lastEvalTs: number | null;
+  /** Changes whenever new candles have been processed. */
+  dataKey: string;
 }
 
 const url = new URL(location.href);
 const state: State = {
-  me: null,
   meta: null,
   status: null,
   to: url.searchParams.get('to') ?? todayIst(),
@@ -37,7 +36,7 @@ const state: State = {
   pattern: url.searchParams.get('pattern') ?? '',
   direction: url.searchParams.get('direction') ?? '',
   signals: [],
-  lastEvalTs: null,
+  dataKey: '',
 };
 
 let chart: SignalChart | null = null;
@@ -48,11 +47,6 @@ async function boot() {
   panel.onNavigate = (d) => step(d);
 
   $('theme').addEventListener('click', () => toggleTheme());
-  $('logout').addEventListener('click', async () => {
-    await api.logout().catch(() => undefined);
-    location.href = '/login';
-  });
-
   document.querySelectorAll<HTMLAnchorElement>('[data-route]').forEach((a) =>
     a.addEventListener('click', (e) => {
       if (e.metaKey || e.ctrlKey || e.shiftKey) return;
@@ -63,14 +57,11 @@ async function boot() {
   );
   window.addEventListener('popstate', route);
 
-  const me = await api.me();
-  state.me = me;
-  setCsrf(me.csrfToken);
   const [meta, status] = await Promise.all([api.meta(), api.status()]);
   state.meta = meta;
   state.status = status;
   state.tf ||= meta.defaultTimeframe;
-  state.lastEvalTs = status.lastEvaluation?.ts ?? null;
+  state.dataKey = dataKey(status);
   // If there's no data in the default window yet but there is history, jump to it.
   if (!url.searchParams.has('to') && meta.lastDate && meta.lastDate < addDays(state.to, -4)) {
     state.to = meta.lastDate;
@@ -79,22 +70,23 @@ async function boot() {
 
   renderStatus();
   initToolbar();
+  await initSetup();
   route();
-  setInterval(poll, 30_000);
+  setInterval(poll, 5_000);
   document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && void poll());
 }
 
 function route() {
-  const isConnect = location.pathname === '/connect';
-  $('view-chart').hidden = isConnect;
-  $('view-connect').hidden = !isConnect;
+  const isSetup = location.pathname === '/setup';
+  $('view-chart').hidden = isSetup;
+  $('view-setup').hidden = !isSetup;
   document.querySelectorAll<HTMLAnchorElement>('[data-route]').forEach((a) => {
-    if (a.dataset.route === (isConnect ? '/connect' : '/')) a.setAttribute('aria-current', 'page');
+    if (a.dataset.route === (isSetup ? '/setup' : '/')) a.setAttribute('aria-current', 'page');
     else a.removeAttribute('aria-current');
   });
-  if (isConnect) {
+  if (isSetup) {
     panel.close();
-    renderConnect();
+    renderSetup();
   } else {
     chart ??= new SignalChart($('chart'));
     chart.onSignalClick((s) => openSignal(s));
@@ -202,17 +194,19 @@ function step(dir: 1 | -1) {
   }
 }
 
+const dataKey = (s: Status) => `${s.lastEvaluation?.ts ?? 0}/${s.backfill.running ? '' : s.backfill.done}`;
+
 async function poll() {
   try {
     const status = await api.status();
     state.status = status;
     renderStatus();
-    if (location.pathname === '/connect') renderConnect();
-    const ts = status.lastEvaluation?.ts ?? null;
-    if (ts !== state.lastEvalTs) {
-      state.lastEvalTs = ts;
+    if (location.pathname === '/setup') renderSetup();
+    const key = dataKey(status);
+    if (key !== state.dataKey) {
+      state.dataKey = key;
       state.meta = await api.meta();
-      if (location.pathname !== '/connect' && state.to >= todayIst()) void loadChart();
+      if (location.pathname !== '/setup' && state.to >= todayIst()) void loadChart();
     }
   } catch {
     /* transient; next poll will retry */
@@ -225,15 +219,14 @@ function renderStatus() {
   if (!s) return;
   const k = s.kite;
   const node = $('kite-status');
-  const label = k.status === 'connected' ? (k.mode === 'mock' ? 'Mock data' : 'Kite live') : k.status === 'expired' ? 'Kite expired' : 'Kite offline';
+  const label = k.status === 'connected' ? (k.mode === 'mock' ? 'Demo data' : 'Kite live') : k.status === 'expired' ? 'Kite expired' : 'Kite offline';
   node.replaceChildren(el('i', { class: `led ${k.status}`, 'aria-hidden': 'true' }), el('span', {}, label));
   node.title = s.live.lastResult ?? '';
 
   if (k.status !== 'connected') {
-    const isAdmin = state.me?.role === 'admin';
     showBanner(
-      k.status === 'expired' ? 'Kite session expired. Live signals are paused.' : 'Kite is not connected. Live signals are paused.',
-      isAdmin ? { href: '/kite/connect', text: 'Reconnect Kite' } : { text: 'Ask an admin to reconnect.' },
+      k.status === 'expired' ? 'Today’s Kite key is needed. The chart and alerts are paused.' : 'Enter your Kite key to start the chart and alerts.',
+      location.pathname === '/setup' ? undefined : { href: '/setup', text: 'Enter key' },
     );
   } else if (s.live.lastError) {
     showBanner(`Live update failed: ${s.live.lastError}`);
@@ -242,49 +235,139 @@ function renderStatus() {
   }
 }
 
-function showBanner(msg: string, action?: { href?: string; text: string }) {
+function showBanner(msg: string, action?: { href: string; text: string }) {
   const b = $('banner');
   b.replaceChildren(el('span', {}, msg));
-  if (action) b.append(action.href ? el('a', { href: action.href }, `${action.text} →`) : el('span', { class: 'muted' }, action.text));
+  if (action) b.append(el('a', { href: action.href }, `${action.text} →`));
   b.hidden = false;
 }
 const hideBanner = () => ($('banner').hidden = true);
 
-// ── Connect view ───────────────────────────────────────────────────────────
-let connectInit = false;
-function renderConnect() {
-  const s = state.status;
-  if (!s) return;
-  const isAdmin = state.me?.role === 'admin';
-  const k = s.kite;
+// ── Setup view ─────────────────────────────────────────────────────────────
+type KiteWay = 'login' | 'token';
 
-  const row = (a: string, b: Node | string) => [el('dt', {}, a), el('dd', {}, b)];
-  $('kite-kv').replaceChildren(
-    ...row('Status', el('span', { class: 'status' }, el('i', { class: `led ${k.status}`, 'aria-hidden': 'true' }), k.status)),
-    ...row('Source', k.mode === 'mock' ? 'Mock market (KITE_MODE=mock)' : 'Kite Connect (read-only)'),
-    ...row('Connected', k.connectedAt ? el('span', { class: 'num' }, fmtDateTime(k.connectedAt)) : '—'),
-    ...row('Expires', k.expiresAt ? el('span', { class: 'num' }, fmtDateTime(k.expiresAt)) : '—'),
-    ...row('Live', s.live.enabled ? `on · ${tfLabel(s.timeframe)} candles` : 'off'),
-    ...row('Next check', s.live.nextRunAt ? el('span', { class: 'num' }, fmtDateTime(s.live.nextRunAt)) : '—'),
-    ...row('Last run', s.live.lastResult ?? s.live.lastError ?? '—'),
+function setMsg(id: string, text: string, bad = false) {
+  $(id).textContent = text;
+  $(id).classList.toggle('bad', bad);
+}
+const errText = (e: unknown) => (e instanceof Error ? e.message : 'Something went wrong.');
+
+async function initSetup() {
+  // Kite key form
+  let way: KiteWay = 'login';
+  const key = $<HTMLInputElement>('k-key');
+  const second = $<HTMLInputElement>('k-second');
+  const go = $<HTMLButtonElement>('k-go');
+  key.value = state.status?.kite.apiKey ?? '';
+  $('k-redirect').textContent = `${location.origin}/kite/callback`;
+  const buttons = document.querySelectorAll<HTMLButtonElement>('[data-kite]');
+  buttons.forEach((b) =>
+    b.addEventListener('click', () => {
+      way = b.dataset.kite as KiteWay;
+      buttons.forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+      $('k-second-label').textContent = way === 'login' ? 'API secret' : 'Access token';
+      go.textContent = way === 'login' ? 'Log in with Kite' : 'Connect';
+      $('k-hint').hidden = way === 'token';
+      second.value = '';
+      setMsg('k-msg', '');
+      second.focus();
+    }),
   );
-  $('kite-actions').replaceChildren(
-    isAdmin
-      ? el('a', { class: 'btn primary', href: '/kite/connect' }, k.status === 'connected' ? 'Reconnect Kite' : 'Connect Kite')
-      : el('p', { class: 'muted' }, 'Only an admin can connect Kite.'),
-  );
+  $('kite-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    go.disabled = true;
+    setMsg('k-msg', way === 'login' ? 'Opening Kite…' : 'Checking with Kite…');
+    try {
+      if (way === 'login') {
+        location.href = (await api.kiteLogin(key.value, second.value)).url;
+        return;
+      }
+      await api.kiteToken(key.value, second.value);
+      second.value = '';
+      setMsg('k-msg', 'Connected. Loading the last week of candles.');
+      await poll();
+    } catch (err) {
+      setMsg('k-msg', errText(err), true);
+    } finally {
+      go.disabled = false;
+    }
+  });
 
   const result = new URLSearchParams(location.search).get('kite');
-  if (result && !connectInit) {
+  if (result) {
     const msg: Record<string, string> = {
-      ok: 'Kite connected. Catching up on today’s candles.',
-      state: 'That login link was stale or not started here. Try again.',
+      ok: 'Connected. Loading the last week of candles.',
+      stale: 'That login was out of date. Enter the secret and try again.',
       denied: 'Kite login was cancelled.',
       error: 'Kite rejected the login. Check the API key and secret, then try again.',
     };
-    showBanner(msg[result] ?? 'Done.');
-    history.replaceState(null, '', '/connect');
+    setMsg('k-msg', msg[result] ?? '', result !== 'ok');
+    history.replaceState(null, '', '/setup');
   }
+
+  // Phone alerts form
+  const on = $<HTMLInputElement>('n-on');
+  const topic = $<HTMLInputElement>('n-topic');
+  const server = $<HTMLInputElement>('n-server');
+  const a = await api.alerts();
+  on.checked = a.enabled;
+  topic.value = a.topic;
+  server.value = a.server;
+  const save = () => api.saveAlerts({ enabled: on.checked, topic: topic.value, server: server.value });
+  $('ntfy-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try {
+      await save();
+      setMsg('n-msg', on.checked ? 'Saved. Alerts are on.' : 'Saved. Alerts are off.');
+    } catch (err) {
+      setMsg('n-msg', errText(err), true);
+    }
+  });
+  const test = $<HTMLButtonElement>('n-test');
+  test.addEventListener('click', async () => {
+    test.disabled = true;
+    setMsg('n-msg', 'Sending…');
+    try {
+      await save();
+      await api.testAlert();
+      setMsg('n-msg', 'Sent. It should be on your phone now.');
+    } catch (err) {
+      setMsg('n-msg', errText(err), true);
+    } finally {
+      test.disabled = false;
+    }
+  });
+}
+
+async function renderRecentAlerts() {
+  const { recent } = await api.alerts();
+  $('n-recent').replaceChildren(
+    ...recent.map((r) =>
+      el(
+        'li',
+        {},
+        el('span', { class: 'num' }, fmtDateTime(r.updatedAt)),
+        el('span', { class: `dir ${r.direction === 'bullish' ? 'bull' : 'bear'}` }, `${r.direction} ${r.pattern}`),
+        el('span', { class: 'muted' }, r.status === 'sent' ? 'sent' : `failed: ${r.error ?? ''}`),
+      ),
+    ),
+  );
+}
+
+let backfillInit = false;
+function renderSetup() {
+  const s = state.status;
+  if (!s) return;
+  const k = s.kite;
+  void renderRecentAlerts().catch(() => undefined);
+
+  const row = (a: string, b: Node | string) => [el('dt', {}, a), el('dd', {}, b)];
+  $('kite-kv').replaceChildren(
+    ...row('Status', el('span', { class: 'status' }, el('i', { class: `led ${k.status}`, 'aria-hidden': 'true' }), k.mode === 'mock' ? 'demo data (KITE_MODE=mock)' : k.status)),
+    ...row('Good until', k.expiresAt ? el('span', { class: 'num' }, fmtDateTime(k.expiresAt)) : '—'),
+    ...row('Next check', s.live.nextRunAt && k.status === 'connected' ? el('span', { class: 'num' }, fmtDateTime(s.live.nextRunAt)) : '—'),
+    ...row('Last check', s.live.lastError ?? s.live.lastResult ?? '—'),
+  );
 
   // Rules
   const d = s.rules.directions;
@@ -302,8 +385,8 @@ function renderConnect() {
   const bfTo = $<HTMLInputElement>('bf-to');
   const bfTf = $<HTMLSelectElement>('bf-tf');
   const go = $<HTMLButtonElement>('bf-go');
-  if (!connectInit) {
-    connectInit = true;
+  if (!backfillInit) {
+    backfillInit = true;
     bfTo.value = todayIst();
     bfFrom.value = addDays(todayIst(), -14);
     bfTo.max = bfFrom.max = todayIst();
@@ -323,8 +406,7 @@ function renderConnect() {
       }
     });
   }
-  go.disabled = !isAdmin || s.backfill.running || k.status !== 'connected';
-  go.title = !isAdmin ? 'Admin only' : '';
+  go.disabled = s.backfill.running || k.status !== 'connected';
 
   const b = s.backfill;
   const prog = $('bf-progress');
@@ -340,8 +422,6 @@ function renderConnect() {
   }
 }
 
-void boot().catch((e) => {
-  if (!(e && typeof e === 'object' && 'status' in e && (e as { status: number }).status === 401)) {
-    showBanner('Something went wrong while loading. Refresh to try again.');
-  }
-});
+
+
+void boot().catch(() => showBanner('Could not load. Is Signal still running? Refresh to try again.'));

@@ -41,22 +41,17 @@ export class MockKiteClient implements MarketDataClient {
 
   constructor(private readonly clock: () => number = nowS) {}
 
-  loginUrl(state: string): string {
-    return `/kite/callback?status=success&request_token=mock-request&state=${encodeURIComponent(state)}`;
+  loginUrl(_apiKey: string, state: string): string {
+    return `/kite/callback?status=success&request_token=mock-request&state=${state}`;
   }
 
-  async createSession(requestToken: string) {
-    if (!requestToken) throw new KiteAuthError('missing request token');
+  async createSession() {
     this.expired = false;
-    return { accessToken: `mock-${Date.now()}`, kiteUserId: 'MOCK01' };
+    return 'mock-token';
   }
 
-  setAccessToken(token: string | null): void {
-    this.token = token;
-  }
-
-  hasAccessToken(): boolean {
-    return !!this.token;
+  setCredentials(_apiKey: string, accessToken: string | null): void {
+    this.token = accessToken;
   }
 
   async profile() {

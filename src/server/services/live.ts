@@ -10,6 +10,9 @@ import type { KiteSession } from './kiteSession.js';
 import type { Processor } from './processor.js';
 
 const SETTLE_S = 8;
+/** If Kite hasn't published the just-closed candle yet, ask again soon. */
+const LATE_RETRY_S = 10;
+const LATE_RETRIES = 12;
 
 export interface LiveState {
   enabled: boolean;
@@ -23,12 +26,15 @@ export interface LiveState {
 export class LiveRunner {
   readonly state: LiveState = { enabled: false, running: false, lastRunAt: null, lastResult: null, lastError: null, nextRunAt: null };
   private timer: NodeJS.Timeout | null = null;
+  private lateTries = 0;
+  private upToDate = true;
 
   constructor(
     private readonly processor: Processor,
     private readonly kite: KiteSession,
     private readonly tf: Timeframe,
     private readonly log: { info: (o: object, m?: string) => void; warn: (o: object, m?: string) => void },
+    private readonly clock: () => number = nowS,
   ) {}
 
   start(): void {
@@ -67,31 +73,37 @@ export class LiveRunner {
     }
     this.state.running = true;
     try {
-      const r = await this.processor.processDay(istDate(nowS()), this.tf);
+      const r = await this.processor.processDay(istDate(this.clock()), this.tf);
+      this.upToDate = r.upToDate;
       this.state.lastResult = `${r.evaluated} evaluated, ${r.newSignals} new signal(s)${r.note ? ` — ${r.note}` : ''}`;
       this.state.lastError = null;
       if (r.newSignals) this.log.info({ ...r }, 'live: new signals');
     } catch (e) {
+      this.upToDate = false;
       if (e instanceof KiteAuthError || e instanceof KiteNotConnectedError) {
-        this.kite.markExpired('token rejected by Kite');
-        this.state.lastError = 'Kite session expired — reconnect';
+        this.kite.markExpired();
+        this.state.lastError = 'Kite login expired';
       } else {
         this.state.lastError = e instanceof Error ? e.message : String(e);
       }
       this.log.warn({ err: this.state.lastError }, 'live run failed');
     } finally {
       this.state.running = false;
-      this.state.lastRunAt = nowS();
+      this.state.lastRunAt = this.clock();
     }
   }
 
   private async tick(): Promise<void> {
     if (!this.state.enabled) return;
     await this.runOnce();
-    const next = LiveRunner.nextRun(nowS(), this.tf);
+    const now = this.clock();
+    const late = !this.upToDate && this.kite.isConnected() && this.lateTries < LATE_RETRIES;
+    this.lateTries = late ? this.lateTries + 1 : 0;
+    const boundary = LiveRunner.nextRun(now, this.tf);
+    const next = late ? Math.min(now + LATE_RETRY_S, boundary) : boundary;
     this.state.nextRunAt = next;
     // Cap the sleep so clock drift / sleep-wake can't strand the loop.
-    const delayMs = Math.min(Math.max(1, next - nowS()), 3600) * 1000;
+    const delayMs = Math.min(Math.max(1, next - now), 3600) * 1000;
     this.timer = setTimeout(() => void this.tick(), delayMs);
     this.timer.unref();
   }

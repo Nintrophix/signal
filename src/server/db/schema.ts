@@ -7,59 +7,6 @@ import { index, integer, primaryKey, real, sqliteTable, text, uniqueIndex } from
 
 const now = sql`(unixepoch())`;
 
-export const users = sqliteTable('users', {
-  id: integer('id').primaryKey({ autoIncrement: true }),
-  email: text('email').notNull().unique(),
-  passwordHash: text('password_hash').notNull(),
-  role: text('role', { enum: ['admin', 'member'] }).notNull().default('member'),
-  active: integer('active', { mode: 'boolean' }).notNull().default(true),
-  failedAttempts: integer('failed_attempts').notNull().default(0),
-  lockedUntil: integer('locked_until'),
-  createdAt: integer('created_at').notNull().default(now),
-  lastLoginAt: integer('last_login_at'),
-});
-
-export const sessions = sqliteTable(
-  'sessions',
-  {
-    /** sha256(token) — the raw token only ever lives in the cookie. */
-    id: text('id').primaryKey(),
-    userId: integer('user_id')
-      .notNull()
-      .references(() => users.id),
-    csrfToken: text('csrf_token').notNull(),
-    kiteState: text('kite_state'),
-    createdAt: integer('created_at').notNull().default(now),
-    expiresAt: integer('expires_at').notNull(),
-    lastSeenAt: integer('last_seen_at').notNull().default(now),
-  },
-  (t) => [index('sessions_user_idx').on(t.userId)],
-);
-
-export const kiteTokens = sqliteTable('kite_tokens', {
-  id: integer('id').primaryKey({ autoIncrement: true }),
-  /** AES-256-GCM ciphertext (iv:tag:data, base64). */
-  accessTokenEnc: text('access_token_enc').notNull(),
-  kiteUserId: text('kite_user_id'),
-  connectedBy: integer('connected_by').references(() => users.id),
-  status: text('status', { enum: ['active', 'expired', 'invalid'] }).notNull().default('active'),
-  createdAt: integer('created_at').notNull().default(now),
-  expiresAt: integer('expires_at').notNull(),
-});
-
-export const auditLog = sqliteTable(
-  'audit_log',
-  {
-    id: integer('id').primaryKey({ autoIncrement: true }),
-    ts: integer('ts').notNull().default(now),
-    userId: integer('user_id'),
-    event: text('event').notNull(),
-    ip: text('ip'),
-    detail: text('detail'),
-  },
-  (t) => [index('audit_ts_idx').on(t.ts)],
-);
-
 export const instruments = sqliteTable(
   'instruments',
   {
@@ -145,6 +92,22 @@ export const signals = sqliteTable(
   ],
 );
 
-export type User = typeof users.$inferSelect;
 export type SignalRow = typeof signals.$inferSelect;
 export type EvaluationRow = typeof evaluations.$inferSelect;
+
+/** Local settings: today's Kite login and the ntfy setup. Values are JSON. */
+export const settings = sqliteTable('settings', {
+  key: text('key').primaryKey(),
+  value: text('value').notNull(),
+});
+
+/** One row per signal pushed to the phone. The key guarantees no repeats. */
+export const alerts = sqliteTable('alerts', {
+  signalId: integer('signal_id')
+    .primaryKey()
+    .references(() => signals.id),
+  status: text('status', { enum: ['sent', 'failed'] }).notNull(),
+  attempts: integer('attempts').notNull().default(1),
+  error: text('error'),
+  updatedAt: integer('updated_at').notNull().default(now),
+});
