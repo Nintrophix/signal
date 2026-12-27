@@ -27,12 +27,11 @@ export interface Candle {
 
 export interface MarketDataClient {
   readonly mode: 'live' | 'mock';
-  /** Login URL with a CSRF state round-tripped via redirect_params. */
-  loginUrl(state: string): string;
-  /** Exchange request_token → access_token. */
-  createSession(requestToken: string): Promise<{ accessToken: string; kiteUserId: string }>;
-  setAccessToken(token: string | null): void;
-  hasAccessToken(): boolean;
+  /** Kite login page for this API key; `state` comes back on the callback. */
+  loginUrl(apiKey: string, state: string): string;
+  /** Exchange a request_token for today's access token. */
+  createSession(apiKey: string, apiSecret: string, requestToken: string): Promise<string>;
+  setCredentials(apiKey: string, accessToken: string | null): void;
   /** Cheap authenticated call, used to verify a token. */
   profile(): Promise<{ kiteUserId: string }>;
   /** NIFTY index options from the NFO instruments dump. */

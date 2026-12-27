@@ -1,8 +1,7 @@
 import { and, asc, desc, eq, gte, lt, sql, type SQL } from 'drizzle-orm';
 import type { FastifyPluginAsync } from 'fastify';
 import { z } from 'zod';
-import type { AppDeps } from '../app.js';
-import { audit } from '../audit.js';
+import type { Context } from '../context.js';
 import { TIMEFRAMES } from '../config.js';
 import { candles, evaluations, signals, type SignalRow } from '../db/schema.js';
 import { NIFTY_SPOT_TOKEN } from '../kite/types.js';
@@ -28,7 +27,7 @@ const SignalQuery = RangeQuery.extend({
 const BackfillBody = z.object({ from: dateStr, to: dateStr, tf: z.enum(TIMEFRAMES).optional() });
 
 export const apiRoutes =
-  (deps: AppDeps): FastifyPluginAsync =>
+  (deps: Context): FastifyPluginAsync =>
   async (app) => {
     const { db, config } = deps;
 
@@ -143,7 +142,6 @@ export const apiRoutes =
     });
 
     app.post('/api/backfill', async (req, reply) => {
-      if (req.user!.role !== 'admin') return reply.code(403).send({ error: 'admin only' });
       const b = BackfillBody.safeParse(req.body);
       if (!b.success) return reply.code(400).send({ error: 'from and to (YYYY-MM-DD) are required' });
       if (b.data.from > b.data.to) return reply.code(400).send({ error: 'from must be on or before to' });
@@ -151,7 +149,6 @@ export const apiRoutes =
       if (!deps.kite.isConnected()) return reply.code(409).send({ error: 'Kite is not connected' });
       const started = deps.backfill.start(b.data.from, b.data.to, b.data.tf ?? config.TIMEFRAME);
       if (!started) return reply.code(409).send({ error: 'a backfill is already running' });
-      audit(db, 'backfill.start', { userId: req.user!.userId, ip: req.ip, detail: `${b.data.from}..${b.data.to}` });
       return reply.code(202).send({ ok: true });
     });
   };

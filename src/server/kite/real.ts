@@ -26,37 +26,40 @@ function toYmd(d: unknown): string {
  */
 export class RealKiteClient implements MarketDataClient {
   readonly mode = 'live' as const;
-  private readonly kc: InstanceType<typeof KiteConnect>;
+  private kc: InstanceType<typeof KiteConnect>;
   private token: string | null = null;
   /** Kite historical API: 3 requests / second. */
-  private readonly histThrottle = new Throttle(3);
+  private readonly histThrottle: Throttle;
   /** Everything else: stay well under 10 / second. */
   private readonly apiThrottle = new Throttle(5);
 
+  /** The defaults are Kite's real address and limit; only tests change them. */
   constructor(
-    private readonly apiKey: string,
-    private readonly apiSecret: string,
+    private readonly root?: string,
+    historicalPerSecond = 3,
   ) {
-    this.kc = new KiteConnect({ api_key: apiKey });
+    this.histThrottle = new Throttle(historicalPerSecond);
+    this.kc = this.sdk('');
   }
 
-  loginUrl(state: string): string {
-    const params = new URLSearchParams({ v: '3', api_key: this.apiKey, redirect_params: `state=${state}` });
+  private sdk(apiKey: string) {
+    return new KiteConnect({ api_key: apiKey, ...(this.root ? { root: this.root } : {}) });
+  }
+
+  loginUrl(apiKey: string, state: string): string {
+    const params = new URLSearchParams({ v: '3', api_key: apiKey, redirect_params: `state=${state}` });
     return `https://kite.zerodha.com/connect/login?${params.toString()}`;
   }
 
-  async createSession(requestToken: string) {
-    const s = await this.call(() => this.kc.generateSession(requestToken, this.apiSecret), false);
-    return { accessToken: s.access_token, kiteUserId: s.user_id };
+  async createSession(apiKey: string, apiSecret: string, requestToken: string) {
+    const s = await this.call(() => this.sdk(apiKey).generateSession(requestToken, apiSecret), false);
+    return s.access_token;
   }
 
-  setAccessToken(token: string | null): void {
-    this.token = token;
-    this.kc.setAccessToken(token ?? '');
-  }
-
-  hasAccessToken(): boolean {
-    return !!this.token;
+  setCredentials(apiKey: string, accessToken: string | null): void {
+    this.token = accessToken;
+    this.kc = this.sdk(apiKey);
+    if (accessToken) this.kc.setAccessToken(accessToken);
   }
 
   async profile() {
