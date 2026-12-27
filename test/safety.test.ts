@@ -1,7 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { decrypt, deriveKey, encrypt } from '../src/server/crypto.js';
 import { Throttle, withRetry } from '../src/server/kite/throttle.js';
 
 function walk(dir: string): string[] {
@@ -17,22 +16,6 @@ describe('real-money safety', () => {
     const offenders = walk('src').filter((f) => /\.(ts|tsx|js)$/.test(f) && banned.test(fs.readFileSync(f, 'utf8')));
     expect(offenders).toEqual([]);
   });
-});
-
-describe('token encryption at rest', () => {
-  const key = deriveKey('b'.repeat(64));
-  it('round-trips', () => expect(decrypt(encrypt('secret-token', key), key)).toBe('secret-token'));
-  it('ciphertext does not contain the plaintext and is randomised', () => {
-    const a = encrypt('secret-token', key);
-    expect(a).not.toContain('secret-token');
-    expect(encrypt('secret-token', key)).not.toBe(a);
-  });
-  it('tampering is detected', () => {
-    const parts = encrypt('secret-token', key).split(':');
-    parts[3] = Buffer.from('tampered!!!!').toString('base64');
-    expect(() => decrypt(parts.join(':'), key)).toThrow();
-  });
-  it('wrong key fails', () => expect(() => decrypt(encrypt('x', key), deriveKey('c'.repeat(64)))).toThrow());
 });
 
 describe('rate limiting and retry', () => {

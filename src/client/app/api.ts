@@ -53,14 +53,15 @@ export interface Candle {
   c: number;
 }
 
-export interface Me {
-  email: string;
-  role: 'admin' | 'member';
-  csrfToken: string;
+export interface Alerts {
+  enabled: boolean;
+  server: string;
+  topic: string;
+  recent: Array<{ signalId: number; status: 'sent' | 'failed'; error: string | null; updatedAt: number; pattern: Pattern; direction: Direction }>;
 }
 
 export interface Status {
-  kite: { status: 'connected' | 'expired' | 'disconnected'; connectedAt: number | null; expiresAt: number | null; mode: 'live' | 'mock' };
+  kite: { status: 'connected' | 'expired' | 'disconnected'; connectedAt: number | null; expiresAt: number | null; mode: 'live' | 'mock'; apiKey: string };
   live: { enabled: boolean; running: boolean; lastRunAt: number | null; lastResult: string | null; lastError: string | null; nextRunAt: number | null };
   backfill: {
     running: boolean;
@@ -87,9 +88,6 @@ export interface Meta {
   lastDate: string | null;
 }
 
-let csrf = '';
-export const setCsrf = (t: string) => (csrf = t);
-
 export class ApiError extends Error {
   constructor(
     public status: number,
@@ -103,16 +101,9 @@ async function request<T>(method: string, url: string, body?: unknown): Promise<
   const res = await fetch(url, {
     method,
     credentials: 'same-origin',
-    headers: {
-      ...(body !== undefined ? { 'content-type': 'application/json' } : {}),
-      ...(method !== 'GET' ? { 'x-csrf-token': csrf } : {}),
-    },
+    headers: body !== undefined ? { 'content-type': 'application/json' } : {},
     body: body !== undefined ? JSON.stringify(body) : undefined,
   });
-  if (res.status === 401) {
-    location.href = `/login?next=${encodeURIComponent(location.pathname + location.search)}`;
-    throw new ApiError(401, 'signed out');
-  }
   if (!res.ok) {
     const b = (await res.json().catch(() => ({}))) as { error?: string };
     throw new ApiError(res.status, b.error ?? res.statusText);
@@ -138,7 +129,6 @@ export interface SignalParams extends RangeParams {
 }
 
 export const api = {
-  me: () => request<Me>('GET', '/api/me'),
   status: () => request<Status>('GET', '/api/status'),
   meta: () => request<Meta>('GET', '/api/meta'),
   candles: (p: RangeParams) => request<Candle[]>('GET', `/api/candles?${qs({ ...p })}`),
@@ -146,5 +136,9 @@ export const api = {
   signals: (p: SignalParams) => request<Signal[]>('GET', `/api/signals?${qs({ ...p })}`),
   csvUrl: (p: SignalParams) => `/api/signals.csv?${qs({ ...p })}`,
   backfill: (from: string, to: string, tf: string) => request<{ ok: true }>('POST', '/api/backfill', { from, to, tf }),
-  logout: () => request<{ ok: true }>('POST', '/api/auth/logout', {}),
+  kiteToken: (apiKey: string, accessToken: string) => request<{ ok: true }>('POST', '/api/kite/token', { apiKey, accessToken }),
+  kiteLogin: (apiKey: string, apiSecret: string) => request<{ url: string }>('POST', '/api/kite/login', { apiKey, apiSecret }),
+  alerts: () => request<Alerts>('GET', '/api/alerts'),
+  saveAlerts: (a: Pick<Alerts, 'enabled' | 'server' | 'topic'>) => request<{ ok: true }>('PUT', '/api/alerts', a),
+  testAlert: () => request<{ ok: true }>('POST', '/api/alerts/test', {}),
 };

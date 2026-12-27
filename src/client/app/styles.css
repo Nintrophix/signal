@@ -622,7 +622,7 @@ table.signals {
   color: var(--ink-3);
 }
 
-/* ── Connect view ────────────────────────────────────────────────────────── */
+/* ── Setup view ────────────────────────────────────────────────────────── */
 .block {
   padding: var(--s7) 0 var(--s5);
   border-top: 1px solid var(--line);
@@ -683,6 +683,75 @@ table.signals {
 }
 .rules li {
   padding: var(--s1) 0;
+}
+
+.setup-form {
+  display: grid;
+  gap: var(--s4);
+  justify-items: start;
+  margin: var(--s5) 0 var(--s4);
+}
+.setup-form .field {
+  width: min(100%, 420px);
+}
+.setup-form .field input {
+  height: 40px;
+  font-size: var(--t-md);
+  cursor: text;
+}
+.setup-form .seg {
+  align-self: start;
+}
+.setup-form .seg button {
+  font-family: var(--font-sans);
+  padding: 0 var(--s3);
+}
+.seg button[aria-pressed='true'] {
+  background: var(--accent-soft);
+  color: var(--ink);
+}
+.setup-form .actions {
+  flex-wrap: wrap;
+}
+.check {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s2);
+  min-height: 32px;
+  cursor: pointer;
+}
+.check input {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--accent);
+}
+.form-msg {
+  margin: 0;
+  min-height: 1.55em;
+  font-size: var(--t-sm);
+}
+.form-msg.bad {
+  color: var(--bear);
+}
+.small {
+  font-size: var(--t-sm);
+}
+.small code {
+  font-family: var(--font-mono);
+  color: var(--ink);
+}
+.recent {
+  list-style: none;
+  margin: var(--s4) 0 0;
+  padding: 0;
+  font-size: var(--t-sm);
+}
+.recent li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2) var(--s4);
+  padding: 7px 0;
+  border-top: 1px solid var(--line);
 }
 
 /* ── Footer ──────────────────────────────────────────────────────────────── */

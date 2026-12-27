@@ -39,8 +39,8 @@ export class BackfillJob {
         }
       } catch (e) {
         if (e instanceof KiteAuthError || e instanceof KiteNotConnectedError) {
-          this.kite.markExpired('token rejected during backfill');
-          this.state.lastError = 'Kite session expired — reconnect';
+          this.kite.markExpired();
+          this.state.lastError = 'Kite login expired';
         } else {
           this.state.lastError = e instanceof Error ? e.message : String(e);
         }

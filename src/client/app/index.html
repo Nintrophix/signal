@@ -20,14 +20,13 @@
       </a>
       <nav class="nav" aria-label="Primary">
         <a href="/" data-route="/">Chart</a>
-        <a href="/connect" data-route="/connect">Kite &amp; data</a>
+        <a href="/setup" data-route="/setup">Setup</a>
       </nav>
       <div class="top-right">
         <span id="kite-status" class="status" aria-live="polite"></span>
         <button id="theme" class="icon-btn" type="button" aria-label="Toggle colour theme">
           <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path class="stroke" d="M12 3a9 9 0 1 0 9 9 7 7 0 0 1-9-9z" /></svg>
         </button>
-        <button id="logout" class="btn" type="button">Sign out</button>
       </div>
     </header>
 
@@ -56,7 +55,7 @@
         <div id="chart" class="chart"></div>
         <div id="chart-empty" class="chart-empty" hidden>
           <p>No candles in this range.</p>
-          <p class="muted">Pick another range, or <a href="/connect">run a backfill</a>.</p>
+          <p class="muted">Pick another range, or <a href="/setup">enter today’s Kite key</a>.</p>
         </div>
       </section>
 
@@ -98,13 +97,40 @@
       </section>
     </main>
 
-    <main id="view-connect" class="view narrow" hidden>
+    <main id="view-setup" class="view narrow" hidden>
       <section class="block">
-        <p class="eyebrow">Daily</p>
-        <h1>Kite connection</h1>
-        <p class="muted">Kite access tokens expire every morning (around 06:00 IST). An admin reconnects once a day; everyone else just reads.</p>
+        <p class="eyebrow">Every trading day</p>
+        <h1>Kite key</h1>
+        <p class="muted">Kite logins end around 06:00 IST, so enter this once each trading day. Your key is only sent to Kite.</p>
+        <form id="kite-form" class="setup-form" autocomplete="off">
+          <label class="field"><span>API key</span><input id="k-key" type="text" class="num" spellcheck="false" autocomplete="off" required /></label>
+          <div class="seg" role="group" aria-label="How to connect">
+            <button type="button" data-kite="login" aria-pressed="true">Log in with secret</button>
+            <button type="button" data-kite="token" aria-pressed="false">Paste access token</button>
+          </div>
+          <label class="field"><span id="k-second-label">API secret</span><input id="k-second" type="password" class="num" spellcheck="false" autocomplete="off" required /></label>
+          <button class="btn primary" type="submit" id="k-go">Log in with Kite</button>
+          <p class="form-msg" id="k-msg" role="status"></p>
+        </form>
+        <p class="muted small" id="k-hint">Your Kite app’s redirect URL must be <code id="k-redirect"></code>. The secret isn’t saved.</p>
         <dl class="kv" id="kite-kv"></dl>
-        <div class="actions" id="kite-actions"></div>
+      </section>
+      <section class="block">
+        <p class="eyebrow">Phone</p>
+        <h2>Alerts</h2>
+        <p class="muted">You get a notification each time the signal flips between bullish and bearish on a candle close. Install the ntfy app on your phone and subscribe to the topic below.</p>
+        <form id="ntfy-form" class="setup-form" autocomplete="off">
+          <label class="check"><input id="n-on" type="checkbox" /> <span>Send alerts to my phone</span></label>
+          <label class="field"><span>Topic</span><input id="n-topic" type="text" class="num" spellcheck="false" required /></label>
+          <label class="field"><span>Server</span><input id="n-server" type="url" class="num" spellcheck="false" required /></label>
+          <div class="actions">
+            <button class="btn primary" type="submit">Save</button>
+            <button class="btn" type="button" id="n-test">Send a test alert</button>
+          </div>
+          <p class="form-msg" id="n-msg" role="status"></p>
+        </form>
+        <p class="muted small">Anyone who knows the topic name can read these alerts, so keep it hard to guess. This computer must be awake with Signal running for alerts to go out.</p>
+        <ul class="recent" id="n-recent"></ul>
       </section>
       <section class="block">
         <p class="eyebrow">Replay</p>

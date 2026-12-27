@@ -1,29 +1,38 @@
 import type { Config } from './config.js';
-import { deriveKey, randomToken } from './crypto.js';
 import { openDb, type DB } from './db/client.js';
 import { MockKiteClient } from './kite/mock.js';
 import { RealKiteClient } from './kite/real.js';
 import type { MarketDataClient } from './kite/types.js';
+import { AlertService } from './services/alerts.js';
 import { BackfillJob } from './services/backfill.js';
 import { KiteSession } from './services/kiteSession.js';
 import { LiveRunner } from './services/live.js';
 import { Processor } from './services/processor.js';
+import { addDays, istDate, nowS } from './time.js';
 
 type Log = { info: (o: object, m?: string) => void; warn: (o: object, m?: string) => void };
 const silent: Log = { info: () => {}, warn: () => {} };
 
-export function createContext(config: Config, opts: { db?: DB; client?: MarketDataClient; log?: Log } = {}) {
+export type Context = ReturnType<typeof createContext>;
+
+export function createContext(config: Config, opts: { db?: DB; client?: MarketDataClient; log?: Log; clock?: () => number } = {}) {
+  const clock = opts.clock ?? nowS;
   const db = opts.db ?? openDb(config.databasePath);
-  const client =
-    opts.client ??
-    (config.KITE_MODE === 'live' ? new RealKiteClient(config.KITE_API_KEY ?? '', config.KITE_API_SECRET ?? '') : new MockKiteClient());
-  // In dev without TOKEN_ENC_KEY, use an ephemeral key: stored Kite tokens
-  // simply won't survive a restart (you'll be asked to reconnect).
-  const key = deriveKey(config.TOKEN_ENC_KEY ?? randomToken(32));
-  const kite = new KiteSession(db, client, key);
-  const processor = new Processor(db, client, undefined, () => kite.markExpired('token rejected by Kite'));
-  const live = new LiveRunner(processor, kite, config.TIMEFRAME, opts.log ?? silent);
+  const client = opts.client ?? (config.KITE_MODE === 'live' ? new RealKiteClient() : new MockKiteClient(clock));
+  const kite = new KiteSession(db, client, clock);
+  const processor = new Processor(db, client, clock, () => kite.markExpired());
+  const live = new LiveRunner(processor, kite, config.TIMEFRAME, opts.log ?? silent, clock);
   const backfill = new BackfillJob(processor, kite);
+  const alerts = new AlertService(db, config.TIMEFRAME, client.mode, clock);
   kite.restore();
-  return { config, db, client, kite, processor, live, backfill };
+
+  /** Today first (so alerts aren't delayed), then replay the last week for the chart. */
+  const catchUp = async () => {
+    if (!kite.isConnected()) return;
+    await live.runOnce();
+    const today = istDate(clock());
+    await backfill.start(addDays(today, -7), today, config.TIMEFRAME);
+  };
+
+  return { config, db, client, kite, processor, live, backfill, alerts, catchUp };
 }

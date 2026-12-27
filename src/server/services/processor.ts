@@ -18,7 +18,17 @@ export interface DayResult {
   evaluated: number;
   skipped: number;
   newSignals: number;
+  /** True once the most recently closed candle has been evaluated. */
+  upToDate: boolean;
   note?: string;
+}
+
+/** Start of the most recently closed candle on `date`, or null before the first close. */
+export function lastClosedCandle(date: string, tf: Timeframe, now: number): number | null {
+  const tfs = TF_SECONDS[tf];
+  const open = istToTs(date, MARKET_OPEN_MIN);
+  const n = Math.floor((Math.min(istToTs(date, MARKET_CLOSE_MIN), now) - open) / tfs);
+  return n > 0 ? open + (n - 1) * tfs : null;
 }
 
 export class Processor {
@@ -71,9 +81,9 @@ export class Processor {
     const open = istToTs(date, MARKET_OPEN_MIN);
     const close = istToTs(date, MARKET_CLOSE_MIN);
     const now = this.clock();
-    const lastClosedStart = Math.min(close, now) - tfs;
-    const expected = lastClosedStart >= open ? Math.floor((lastClosedStart - open) / tfs) + 1 : 0;
-    if (expected === 0) return [];
+    const lastClosed = lastClosedCandle(date, tf, now);
+    if (lastClosed === null) return [];
+    const expected = (lastClosed - open) / tfs + 1;
 
     const cached = this.db
       .select()
@@ -99,7 +109,7 @@ export class Processor {
   }
 
   async processDay(date: string, tf: Timeframe): Promise<DayResult> {
-    const res: DayResult = { date, windows: 0, evaluated: 0, skipped: 0, newSignals: 0 };
+    const res: DayResult = { date, windows: 0, evaluated: 0, skipped: 0, newSignals: 0, upToDate: true };
     if (isWeekend(date)) return { ...res, note: 'weekend' };
     if (date > istDate(this.clock())) return { ...res, note: 'future date' };
     await this.ensureInstruments();
@@ -107,6 +117,8 @@ export class Processor {
     if (!expiry) return { ...res, note: 'no live expiry covers this date (expired contracts are not in the Kite dump)' };
 
     const spot = await this.dayCandles(NIFTY_SPOT_TOKEN, NIFTY_SPOT_SYMBOL, tf, date);
+    const lastClosed = lastClosedCandle(date, tf, this.clock());
+    res.upToDate = lastClosed === null;
     res.windows = spot.length;
     if (!spot.length) return { ...res, note: 'no spot candles (holiday or before first close)' };
 
@@ -168,6 +180,11 @@ export class Processor {
       res.evaluated++;
     }
 
+    res.upToDate = !!this.db
+      .select({ ts: evaluations.ts })
+      .from(evaluations)
+      .where(and(eq(evaluations.timeframe, tf), eq(evaluations.ts, lastClosed ?? 0)))
+      .get();
     res.newSignals = this.deriveSignals(tf, spot[0]!.ts, spot[spot.length - 1]!.ts);
     return res;
   }

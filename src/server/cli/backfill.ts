@@ -1,7 +1,7 @@
 /**
  * Replay / backfill from the command line:
  *   npm run backfill -- 2026-11-02 2026-11-13 [15minute]
- * Uses the stored (encrypted) Kite token, or the mock provider in mock mode.
+ * Uses the Kite login entered in the app today, or the mock provider in mock mode.
  */
 import { loadConfig, TIMEFRAMES, type Timeframe } from '../config.js';
 import { createContext } from '../context.js';
@@ -16,7 +16,7 @@ const config = loadConfig();
 const tf = (tfArg && (TIMEFRAMES as readonly string[]).includes(tfArg) ? tfArg : config.TIMEFRAME) as Timeframe;
 const ctx = createContext(config);
 if (!ctx.kite.isConnected()) {
-  console.error('Kite is not connected. Connect it from the app (/connect) first.');
+  console.error('Kite is not connected. Enter the key for today on the Setup page first.');
   process.exit(1);
 }
 await ctx.backfill.start(from, to, tf);
